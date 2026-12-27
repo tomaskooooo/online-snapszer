@@ -1,4 +1,4 @@
-import { RANKS, SUITS, type Card, type Mode, type Rank } from './types';
+import { RANKS, SUITS, type Card, type Rank } from './types';
 
 export type Rng = () => number;
 
@@ -16,9 +16,9 @@ export const rankIndex = (c: Card): number => RANKS.indexOf(c.rank);
 export const cardId = (c: Card): string => `${c.suit}-${c.rank}`;
 export const sameCard = (a: Card, b: Card): boolean => a.suit === b.suit && a.rank === b.rank;
 
-export function makeDeck(mode: Mode): Card[] {
-  const ranks = mode === '1v1' ? RANKS.filter((r) => r !== 'nine') : RANKS;
-  return SUITS.flatMap((suit) => ranks.map((rank) => ({ suit, rank })));
+/** The same 24 cards, with the nines, in every mode. */
+export function makeDeck(): Card[] {
+  return SUITS.flatMap((suit) => RANKS.map((rank) => ({ suit, rank })));
 }
 
 export function mulberry32(seed: number): Rng {

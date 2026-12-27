@@ -3,7 +3,7 @@ import { cardId, cardPoints, currentWinner, rankIndex, sameCard, type Card, type
 import { CardBack, CardFace, SuitIcon, cardLabel } from './Card';
 import { FolkBorder, PalinkaSet, PlatePair, Pogacsa, Shelf, TulipJug } from './Folk';
 import { Hand, type DragState } from './Hand';
-import { REASON_TEXT, SUIT_NAME, tricksText } from './labels';
+import { KONTRA_NAME, REASON_TEXT, SUIT_NAME, tricksText } from './labels';
 import { formatClock, useCountdown } from './useCountdown';
 
 type PlayMove = Extract<Move, { type: 'play' }>;
@@ -111,6 +111,15 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
   const claim = legal.find((m) => m.type === 'claim');
   const forfeit = legal.find((m) => m.type === 'forfeit');
   const canKontra = legal.some((m) => m.type === 'kontra' && m.kontra);
+  const kontraLevel = hand.kontras.length;
+  const nextKontra = KONTRA_NAME[kontraLevel] ?? '';
+  const kontraTags = (seat: number) =>
+    hand.kontras.map((s, i) => (s === seat ? <span key={i} className="tag kontra">{KONTRA_NAME[i]!.toLowerCase()}</span> : null));
+  const kontraChip = kontraLevel > 0 && (
+    <span className="chip warn">
+      {KONTRA_NAME[kontraLevel - 1]}: {name(hand.kontras[kontraLevel - 1]!)} (×{2 ** kontraLevel} pont)
+    </span>
+  );
   const pairValue = (suit: Suit) => (suit === hand.trumpSuit ? 40 : 20);
 
   const askForfeit = () => {
@@ -129,9 +138,11 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
     status =
       hand.turn === me
         ? canKontra
-          ? `Kontrázol, vagy játszol? (${name(hand.caller)} a hívó)`
-          : 'A hívó csapatában vagy, ezért nem kontrázhatsz. Nyomd meg a Játék gombot.'
-        : `${name(hand.turn)} dönt: kontra vagy játék…`;
+          ? kontraLevel === 0
+            ? `Kontrázol, vagy játszol? (${name(hand.caller)} a hívó)`
+            : `${name(hand.kontras[kontraLevel - 1]!)}: ${KONTRA_NAME[kontraLevel - 1]}! Mondasz rá ${nextKontra.toLowerCase().slice(0, -1)}át?`
+          : `Most a másik csapat mondhat ${nextKontra.toLowerCase().slice(0, -1)}át. Nyomd meg a Játék gombot.`
+        : `${name(hand.turn)} dönt: ${nextKontra.toLowerCase()} vagy játék…`;
   } else if (hand.phase === 'play') {
     if (isMyTurn) {
       status = playable.size < hand.myHand.length && hand.trick.length > 0 ? 'Te jössz. Húzd az asztalra az egyik kiemelt lapot.' : 'Te jössz. Húzd a lapot az asztalra.';
@@ -163,7 +174,7 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
         {players[seat]!.bot && <span aria-hidden>🤖 </span>}
         {name(seat)}
         {hand.caller === seat && <span className="tag">hívó</span>}
-        {hand.kontra === seat && <span className="tag kontra">kontra</span>}
+        {kontraTags(seat)}
       </div>
       <div className="backs" aria-label={`${hand.handSizes[seat]} lap`}>
         {Array.from({ length: hand.handSizes[seat]! }, (_, i) => (
@@ -195,7 +206,7 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
               <b>{i === me ? `${p.name} (te)` : p.name}</b>
               <span className="pl-tags">
                 {inHand && hand.caller === i && <span className="tag">hívó</span>}
-                {hand.kontra === i && <span className="tag kontra">kontra</span>}
+                {kontraTags(i)}
                 {left && <span className="tag ok">{place(i)}. hely</span>}
               </span>
               {inHand && <small>{stats(i)}</small>}
@@ -239,14 +250,14 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
       <p className="info-meta">
         {hand.mode} · {match.handNumber}. leosztás
       </p>
-      {(decl || hand.kontra !== null) && (
+      {(decl || kontraLevel > 0) && (
         <div className="info-flags">
           {decl && (
             <span className="chip warn">
               {name(decl.by)}: {decl.kind === 'snapszer' ? 'Snapszer' : 'Durch'}!
             </span>
           )}
-          {hand.kontra !== null && <span className="chip warn">Kontra: {name(hand.kontra)} (dupla pont)</span>}
+          {kontraChip}
         </div>
       )}
       {hand.calledCard && (
@@ -321,7 +332,7 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
               {name(decl.by)}: {decl.kind === 'snapszer' ? 'Snapszer' : 'Durch'}!
             </span>
           )}
-          {hand.kontra !== null && <span className="chip warn">Kontra: {name(hand.kontra)} (dupla pont)</span>}
+          {kontraChip}
           {hand.calledCard && (
             <span className="chip called">
               Hívott lap: <CardFace card={hand.calledCard} size="tiny" />
@@ -420,8 +431,8 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
         {hand.phase === 'kontra' && hand.turn === me && (
           <div className="actions">
             {canKontra && (
-              <button className="btn kontra" disabled={busy} title="A leosztás dupla pontot ér" onClick={() => send({ type: 'kontra', seat: me, kontra: true })}>
-                Kontra (dupla pont)
+              <button className="btn kontra" disabled={busy} title="Megduplázza, amennyit a leosztás ér" onClick={() => send({ type: 'kontra', seat: me, kontra: true })}>
+                {nextKontra} (×{2 ** (kontraLevel + 1)} pont)
               </button>
             )}
             <button className="btn primary" disabled={busy} onClick={() => send({ type: 'kontra', seat: me, kontra: false })}>
@@ -462,7 +473,7 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
         <div className={`me-bar ${myDecision ? 'turn' : ''}`}>
           <span>
             <b>{name(me)}</b> · {stats(me)}
-            {(hand.pendingPoints?.[me] ?? 0) > 0 && <em className="pending"> (+{hand.pendingPoints![me]} függőben: számít, ha ütést nyersz)</em>}
+            {(hand.pendingPoints?.[me] ?? 0) > 0 && <em className="pending"> (+{hand.pendingPoints![me]} függőben: számít, ha {hand.mode === '2v2' ? 'te vagy a társad ütést visz' : 'ütést nyersz'})</em>}
           </span>
           {clock(me)}
           <button className="link" onClick={() => setManual(null)} title="Lapok rendezése: adutt elöl, színek és értékek szerint">
@@ -693,16 +704,16 @@ function RulesModal({ onClose }: { onClose: () => void }) {
           <b>Kötelező:</b> színt kell követni, és ha lehet, ütni. Ha nincs a színből lapod, aduttot kell tenned, ha az sincs, bármit.
         </li>
         <li>
-          <b>20 / 40:</b> Király + Felső együtt a kezedben kihíváskor bemondható: 20 pont, aduttban 40. A pont akkor számít, ha már nyertél ütést.
+          <b>20 / 40:</b> Király + Felső együtt a kezedben kihíváskor bemondható: 20 pont, aduttban 40. A pont akkor számít, ha már nyertél ütést; 2v2-ben a társad ütése is elég (a hívott lap kijátszása után).
         </li>
         <li>
           <b>Elég!</b> ütés megnyerése után mondható, vagy közvetlenül egy 20/40 bemondásakor (ha a bemondott pont is kell a 66-hoz). 2v2-ben csak azután, hogy a hívott lap kiment. Hibás Elég!-nél elveszted a leosztást.
         </li>
         <li>
-          <b>Pontozás:</b> a nyertes oldal ennyivel megy lejjebb: 2 (az ellenfélnek legalább 33 pontja volt), 4 (kevesebb, de volt ütése), 6 (ütés nélkül maradt). Snapszer 12, minden ütés 22, Durch 32.
+          <b>Pontozás:</b> a nyertes oldal ennyivel megy lejjebb: 2 (az ellenfélnek legalább 33 pontja volt), 4 (kevesebb, de volt ütése), 6 (ütés nélkül maradt). Snapszer 12, csendes durch (minden ütés, bemondás nélkül) 18, Durch 32.
         </li>
         <li>
-          <b>Kontra:</b> a hívó ellenfelei kontrázhatnak: a leosztás dupla pontot ér. A hívó társa nem kontrázhat.
+          <b>Kontra:</b> a hívó ellenfelei kontrázhatnak: a leosztás dupla pontot ér. Erre a hívó oldala rekontrát (×4), az ellenfelek szubkontrát (×8), a hívó oldala mordkontrát (×16) mondhat. A saját oldaladat nem kontrázhatod.
         </li>
         <li>
           <b>Feladás:</b> a hívó játék előtt feladhatja: a többiek 6 ponttal mennek lejjebb.
@@ -762,7 +773,12 @@ function HandEnd({ view, busy, run, actions, onLeave }: Props) {
             <>
               {REASON_TEXT[result.reason]}. <strong>{list(winnerSeats)}</strong> {winnerSeats.length > 1 ? 'mennek' : winnerSeats[0] === me ? 'mész' : 'megy'} lejjebb{' '}
               <strong>{result.amount} ponttal</strong>.
-              {result.kontra && <span className="kontra-note"> Kontra volt, ezért dupla pont.</span>}
+              {result.kontra > 0 && (
+                <span className="kontra-note">
+                  {' '}
+                  {KONTRA_NAME[result.kontra - 1]} volt, ezért ×{2 ** result.kontra} pont.
+                </span>
+              )}
             </>
           )}
         </p>

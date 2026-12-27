@@ -46,10 +46,10 @@ export interface HandView {
   claimsOpen: boolean;
   /** Card points of my own side, once I can know who is on it. Null when counts are hidden. */
   teamPoints: number | null;
-  /** Pair points that wait for their owner to win a first trick, per seat. Null when counts are hidden. */
+  /** Pair points that wait for a first trick (see settleMelds), per seat. Null when counts are hidden. */
   pendingPoints: number[] | null;
-  /** Seat that called kontra (double points), or null. */
-  kontra: number | null;
+  /** Seats that doubled, in order: kontra, rekontra, szubkontra, mordkontra. */
+  kontras: number[];
   lastMeld: { seat: number; suit: Suit; points: number; trick: number } | null;
   legalMoves: Move[];
   result: HandResult | null;
@@ -82,7 +82,6 @@ export function viewFor(match: MatchState, seat: number): MatchView {
   const playing = local >= 0;
 
   const toTable = (i: number) => match.seats[i]!;
-  const tableSeat = (i: number | null) => (i === null ? null : toTable(i));
   /** Turns a list with one entry per hand seat into one entry per table seat. */
   const spread = <T,>(values: T[], fill: T): T[] => {
     const out = Array.from({ length: total }, () => fill);
@@ -113,7 +112,7 @@ export function viewFor(match: MatchState, seat: number): MatchView {
     claimsOpen: claimsOpen(h),
     teamPoints: match.settings.showPoints && playing && (h.mode !== '2v2' || calledCardOut(h)) ? sideStats(h, h.sides[local]!).points : null,
     pendingPoints: match.settings.showPoints ? spread(h.pendingMeld, 0) : null,
-    kontra: tableSeat(h.kontra),
+    kontras: h.kontras.map(toTable),
     lastMeld: h.lastMeld ? { ...h.lastMeld, seat: toTable(h.lastMeld.seat) } : null,
     legalMoves: playing ? legalMoves(h, local).map((m) => ({ ...m, seat })) : [],
     result: h.result,

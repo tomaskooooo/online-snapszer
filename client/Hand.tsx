@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cardId, type Card } from '../src';
 import { CardFace } from './Card';
 
@@ -21,6 +21,7 @@ interface Props {
 }
 
 interface Active {
+  pointerId: number;
   id: string;
   card: Card;
   startX: number;
@@ -37,6 +38,10 @@ const overTable = (x: number, y: number) => !!document.elementFromPoint(x, y)?.c
 /**
  * The player's cards. Drag a card sideways to reorder; drag it onto the table to play it.
  * Pointer events are used instead of HTML drag and drop so that it works with a finger too.
+ *
+ * While dragging, the listeners sit on the window and not on the card: reordering moves the card
+ * in the page, which makes the browser drop its pointer capture, and then the release would never
+ * reach the card and it would stay stuck to the cursor.
  */
 export function Hand({ cards, playable, canPlay, onReorder, onPlay, onReject, onDragState }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -46,7 +51,10 @@ export function Hand({ cards, playable, canPlay, onReorder, onPlay, onReject, on
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const ids = cards.map(cardId);
 
+  const stopListening = useRef<() => void>(() => {});
+
   const finish = () => {
+    stopListening.current();
     active.current = null;
     setGhost(null);
     setDraggingId(null);
@@ -55,13 +63,26 @@ export function Hand({ cards, playable, canPlay, onReorder, onPlay, onReject, on
 
   const down = (e: React.PointerEvent<HTMLElement>, card: Card) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (active.current) finish();
     const rect = e.currentTarget.getBoundingClientRect();
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Some browsers refuse capture for a pointer that is already gone; dragging still works without it.
-    }
+    const onMove = (ev: PointerEvent) => latest.current.move(ev);
+    const onUp = (ev: PointerEvent) => latest.current.up(ev);
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId === active.current?.pointerId) latest.current.finish();
+    };
+    const onBlur = () => latest.current.finish();
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onBlur);
+    stopListening.current = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onBlur);
+    };
     active.current = {
+      pointerId: e.pointerId,
       id: cardId(card),
       card,
       startX: e.clientX,
@@ -74,9 +95,14 @@ export function Hand({ cards, playable, canPlay, onReorder, onPlay, onReject, on
     };
   };
 
-  const move = (e: React.PointerEvent<HTMLElement>) => {
+  const move = (e: PointerEvent) => {
     const a = active.current;
-    if (!a) return;
+    if (!a || e.pointerId !== a.pointerId) return;
+    // The button was let go where we could not see it (outside the window, over a dialog).
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+      finish();
+      return;
+    }
     if (!a.moved) {
       if (Math.hypot(e.clientX - a.startX, e.clientY - a.startY) < 6) return;
       a.moved = true;
@@ -101,15 +127,26 @@ export function Hand({ cards, playable, canPlay, onReorder, onPlay, onReject, on
     }
   };
 
-  const up = (e: React.PointerEvent<HTMLElement>) => {
+  const up = (e: PointerEvent) => {
     const a = active.current;
-    if (!a) return;
+    if (!a || e.pointerId !== a.pointerId) return;
     if (a.moved && overTable(e.clientX, e.clientY)) {
       if (canPlay && playable.has(a.id)) onPlay(a.card);
       else onReject(a.card);
     }
     finish();
   };
+
+  // The window listeners outlive a render, so they always go through the newest handlers.
+  const latest = useRef({ move, up, finish });
+  latest.current = { move, up, finish };
+  useEffect(() => () => stopListening.current(), []);
+
+  // The card can leave the hand mid-drag, for example when the time runs out and it is played.
+  const gone = active.current !== null && !ids.includes(active.current.id);
+  useEffect(() => {
+    if (gone) latest.current.finish();
+  }, [gone]);
 
   const dragged = draggingId ? cards.find((c) => cardId(c) === draggingId) : undefined;
 
@@ -128,9 +165,6 @@ export function Hand({ cards, playable, canPlay, onReorder, onPlay, onReject, on
               }}
               className={`hand-item ${draggingId === id ? 'lifted' : ''}`}
               onPointerDown={(e) => down(e, card)}
-              onPointerMove={move}
-              onPointerUp={up}
-              onPointerCancel={finish}
             >
               <CardFace
                 card={card}

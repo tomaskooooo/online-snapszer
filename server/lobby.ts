@@ -6,6 +6,7 @@ import {
   nextHand,
   playerCount,
   viewFor,
+  type HandState,
   type JoinResponse,
   type LobbyView,
   type MatchState,
@@ -68,12 +69,22 @@ function cleanSettings(raw: Partial<Settings> | undefined, base?: Settings): Set
   return { mode, startScore, showPoints: Boolean(showPoints) };
 }
 
+/** Fills in what a room saved by an older version of the game does not have yet. */
+function upgrade(lobby: Lobby): Lobby {
+  lobby.timeouts ??= [];
+  lobby.deadline ??= null;
+  const hand = lobby.match?.hand as (HandState & { kontra?: number | null }) | undefined;
+  if (hand) {
+    hand.kontras ??= hand.kontra == null ? [] : [hand.kontra];
+    if (hand.result) hand.result.kontra = Number(hand.result.kontra);
+  }
+  return lobby;
+}
+
 async function load(store: Store, code: string): Promise<Lobby> {
   const lobby = await store.get(normalizeCode(code));
   if (!lobby) throw new HttpError(404, 'Nincs ilyen kódú szoba');
-  lobby.timeouts ??= [];
-  lobby.deadline ??= null;
-  return lobby;
+  return upgrade(lobby);
 }
 
 function authenticate(lobby: Lobby, token: unknown): LobbyPlayer {
@@ -125,11 +136,7 @@ function applyTimeout(lobby: Lobby, rng: Rng): boolean {
 export function enforceTimeout(store: Store, code: string, rng: Rng = secureRng): Promise<void> {
   return store.withLock(code, async () => {
     const lobby = await store.get(code);
-    if (lobby) {
-      lobby.timeouts ??= [];
-      lobby.deadline ??= null;
-    }
-    if (!lobby || !applyTimeout(lobby, rng)) return;
+    if (!lobby || !applyTimeout(upgrade(lobby), rng)) return;
     await save(store, lobby);
   });
 }

@@ -1,7 +1,7 @@
 export const SUITS = ['tok', 'zold', 'piros', 'makk'] as const;
 export type Suit = (typeof SUITS)[number];
 
-/** Low to high. The 9 only exists in the 24-card modes. */
+/** Low to high. */
 export const RANKS = ['nine', 'under', 'over', 'king', 'ten', 'ace'] as const;
 export type Rank = (typeof RANKS)[number];
 
@@ -47,10 +47,11 @@ export type ResultReason =
 
 export interface HandResult {
   winnerSide: number;
-  /** Points the winners go down by, already doubled when a kontra was called. */
+  /** Points the winners go down by, already doubled for every kontra step. */
   amount: number;
   reason: ResultReason;
-  kontra: boolean;
+  /** Number of doublings: 0 none, 1 kontra, 2 rekontra, 3 szubkontra, 4 mordkontra. */
+  kontra: number;
 }
 
 export interface HandState {
@@ -72,9 +73,9 @@ export interface HandState {
   declareQueue: number[];
   /** The no-adutt deciding round that is played when two players are left, or null. */
   special: 'decider' | null;
-  /** Seat that answered with a kontra (double points), or null. */
-  kontra: number | null;
-  /** Seats that still have to answer "kontra or play". */
+  /** Seats that doubled, in order: kontra, rekontra, szubkontra, mordkontra. */
+  kontras: number[];
+  /** Seats that still have to answer whether they double or play. */
   kontraQueue: number[];
   turn: number;
   trick: Play[];

@@ -59,7 +59,7 @@ export function allCards(h: HandState): Card[] {
 
 export function checkConservation(h: HandState): void {
   const ids = allCards(h).map(cardId).sort();
-  const expected = makeDeck(h.mode).map(cardId).sort();
+  const expected = makeDeck().map(cardId).sort();
   if (JSON.stringify(ids) !== JSON.stringify(expected)) {
     throw new Error(`Cards not conserved: have ${ids.length}, expected ${expected.length}`);
   }

@@ -7,7 +7,7 @@ Hungarian terms are in brackets.
 
 | Mode | Players | Deck | Talon | Hands |
 |---|---|---|---|---|
-| 1v1 | 2 | 20 cards (no 9) | none | 8 cards each (4 + 4), 4 cards stay unused |
+| 1v1 | 2 | 24 cards (with 9) | none | 8 cards each (4 + 4), 8 cards stay unused |
 | 2v1 | 3 | 24 cards (with 9) | none | 8 cards each (4 + 4) |
 | 2v2 | 4 | 24 cards (with 9) | none | 6 cards each (3 + 3) |
 
@@ -17,7 +17,7 @@ The host picks the mode and the starting score when creating the lobby.
 
 - Suits: Tök (bells), Zöld (leaves), Piros (hearts), Makk (acorns).
 - Ranks, high to low: Ász (11), Tízes (10), Király (4), Felső (3), Alsó (2), 9 (0).
-- 120 card points in the 24-card deck, 120 in the 20-card deck.
+- 120 card points in the deck. The same 24 cards are used in every mode.
 - **Adu** (trump): the suit chosen by the caller. Any adu beats any card of another suit.
 
 ## 3. Scoring across a match
@@ -38,7 +38,7 @@ The loser side's card points are pooled (2v1: both opponents together; 2v2: both
 | Under 33 points but has won at least one trick | **4** |
 | Has won no trick at all | **6** |
 | Snapszer declared and won | **12** |
-| Went all the way (every trick won), durkó not declared | **22** |
+| Csendes durch: went all the way (every trick won), durkó not declared | **18** |
 | Went all the way (every trick won), durkó declared beforehand | **32** |
 
 This table applies to every mode, including 1v1.
@@ -63,9 +63,9 @@ An illegal card is not allowed by the game. The engine only offers legal cards.
 ## 6. Mode details
 
 ### 6.1 1v1
-- Deal 4 cards to each player. The non-dealer is the caller: he names the adutt suit from those 4 cards. Then deal 4 more to each, so everybody plays with 8 cards. The remaining 4 cards stay face down and are never used.
+- Deal 4 cards to each player. The non-dealer is the caller: he names the adutt suit from those 4 cards. Then deal 4 more to each, so everybody plays with 8 cards. The remaining 8 cards stay face down and are never used.
 - It works exactly like 2v1 with one opponent: the caller leads, can declare Snapszer or Durch, can forfeit before the first card, and the other player may answer **Kontra** or **Játék**. There is no talon, no trump swap and no covering.
-- **Pairs (20/40):** on your lead, Király + Felső of the same suit: 20 points (40 in adutt). Points count only after you have won a trick. Pairs work in **every mode**.
+- **Pairs (20/40):** on your lead, Király + Felső of the same suit: 20 points (40 in adutt). Points count only after you have won a trick (in 2v2 your partner's trick is enough too, see 6.3). Pairs work in **every mode**.
 - Last trick winner wins the hand if nobody says Elég!.
 
 ### 6.2 2v1 (three players)
@@ -80,6 +80,7 @@ An illegal card is not allowed by the game. The engine only offers legal cards.
 - The caller may call a card he holds himself; then the caller plays alone against the other three (1v3).
 - **[ASSUMED]** The caller names the card after seeing only his first 3 cards, before the second round is dealt.
 - The caller leads; the caller rotates clockwise each hand.
+- **Pairs in 2v2:** the points count as soon as the player **or his partner** has won a trick. A partner's trick only starts to count once the called card has been played, because crediting it earlier would give away the secret teams. **[ASSUMED]** (Nobody can say "Elég!" before that anyway.)
 - No talon. Pairs (20/40) work in every mode. After the caller declares, the three others answer in turn: **Kontra** or **Játék** (play), see section 7.
 
 ## 7. Declarations, forfeit and kontra (the game calls durkó "Durch")
@@ -88,7 +89,8 @@ An illegal card is not allowed by the game. The engine only offers legal cards.
 - Only the caller may declare Snapszer or Durch (in every mode).
 - Snapszer cannot be combined with durkó (Durch). **[ASSUMED]**
 - **Forfeit (Feladom):** in every mode the caller may give up the hand at any time before the first card is played (while choosing the adutt, naming the card, or declaring). Every other player goes down **6**, partner or not.
-- **Kontra:** in every mode, once the caller has declared, the other players answer one after another with **Kontra** or **Játék**. The caller's own partner (2v2) is asked too, so nobody can tell who it is, but he may only answer **Játék**; he cannot kontra his own side. The first Kontra ends the question and **doubles** whatever the hand scores (2 becomes 4, Snapszer 12 becomes 24, and so on). A kontra does not apply to a forfeit. **[ASSUMED]**
+- **Kontra:** in every mode, once the caller has declared, the other players answer one after another with **Kontra** or **Játék**. The caller's own partner (2v2) is asked too, so nobody can tell who it is, but he may only answer **Játék**; he cannot kontra his own side. The first Kontra **doubles** whatever the hand scores (2 becomes 4, Snapszer 12 becomes 24, and so on). A kontra does not apply to a forfeit. **[ASSUMED]**
+- **Doubling back:** a Kontra (×2) may be answered by the caller's side with **Rekontra** (×4), that by the opponents with **Szubkontra** (×8), and that by the caller's side with **Mordkontra** (×16), which is the last step. Each step doubles again. Any member of the side whose turn it is may say it. When all who are asked answer Játék, play starts. In 2v2 everybody whose side is not public yet is asked, but a player on the wrong side may only answer Játék; a partner who says Rekontra gives himself away. **[ASSUMED]**
 
 ## 8. Reaching 66
 
@@ -98,7 +100,7 @@ Nothing ends automatically. A player must press **"Elég!"** himself, as in real
 - "Elég!" may be pressed only **right after winning a trick** (before leading), or **right after declaring a pair** (that is the "Elég!" option of the pair dialog). It counts the pooled card points of the claimer's side (including pair points already credited).
 - **Correct claim (66+):** the claimer's side wins the hand and scores by the table in section 4 (12 if that side had declared Snapszer).
 - **False claim (under 66):** the claimer's side loses; the other side scores by the table, using the claimer side's points and tricks. **[ASSUMED]** If the claimer's side had declared Snapszer, the opponents get 12.
-- A side can reach 66 and not press "Elég!". The hand then goes on. If a side wins **every** trick of the hand without pressing "Elég!", it scores 22 (32 if durkó was declared).
+- A side can reach 66 and not press "Elég!". The hand then goes on. If a side wins **every** trick of the hand without pressing "Elég!", it scores 18 (32 if durkó was declared).
 - While durkó is declared, "Elég!" is not available. The side must win every trick.
 - If the hand is played out and nobody pressed "Elég!" successfully, the winner of the last trick wins the hand.
 - A declared Snapszer or durkó fails **immediately** the moment the other side wins a trick (before a successful "Elég!").

@@ -17,11 +17,14 @@ export const MODE_INFO: Record<Mode, { title: string; players: number; blurb: st
   '2v2': { title: '2v2', players: 4, blurb: 'Négy játékos. A hívó megnevez egy lapot, akinél az van, az a titkos társa.' },
 };
 
+/** Names of the doublings, in the order they can be said. */
+export const KONTRA_NAME = ['Kontra', 'Rekontra', 'Szubkontra', 'Mordkontra'];
+
 export const REASON_TEXT: Record<ResultReason, string> = {
   claim: 'Elég! – megvolt a 66 pont',
   falseClaim: 'Hibás Elég! – nem volt meg a 66 pont',
   lastTrick: 'Senki sem mondott Elég!-et, az utolsó ütés döntött',
-  allTricks: 'Minden ütést megnyert',
+  allTricks: 'Csendes durch – minden ütést megnyert',
   snapszerWon: 'A Snapszer sikerült',
   snapszerFailed: 'A Snapszer nem sikerült',
   durkoWon: 'A Durch sikerült',

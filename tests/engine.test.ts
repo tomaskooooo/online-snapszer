@@ -19,10 +19,10 @@ import {
 import { c, checkConservation, hasMove, play, playableCodes, scenario } from './helpers';
 
 describe('dealing', () => {
-  it('1v1: 4 cards, the caller names the adutt, then 4 more, and 4 cards stay face down', () => {
+  it('1v1: 4 cards, the caller names the adutt, then 4 more, and 8 cards stay face down, nines included', () => {
     const h = startHand('1v1', 0, mulberry32(1));
     expect(h.hands.map((x) => x.length)).toEqual([4, 4]);
-    expect(h.undealt).toHaveLength(12);
+    expect(h.undealt).toHaveLength(16);
     expect(h.leader).toBe(1); // the non-dealer is the caller and leads
     expect(h.caller).toBe(1);
     expect(h.phase).toBe('callTrump');
@@ -32,10 +32,11 @@ describe('dealing', () => {
     const after = applyMove(h, { type: 'callTrump', seat: 1, suit });
     expect(after.trumpSuit).toBe(suit);
     expect(after.hands.map((x) => x.length)).toEqual([8, 8]);
-    expect(after.undealt).toHaveLength(4);
+    expect(after.undealt).toHaveLength(8);
     expect(after.sides).toEqual([1, 0]);
     expect(after.phase).toBe('declare');
     checkConservation(after);
+    expect([...after.hands.flat(), ...after.undealt].filter((x) => x.rank === 'nine')).toHaveLength(4);
   });
 
   it('2v1: 4 cards, the caller names the adu from them, then 4 more', () => {
@@ -110,7 +111,7 @@ describe('declarations', () => {
     h = applyMove(h, { type: 'kontra', seat: 2, kontra: false });
     expect(h.phase).toBe('play');
     expect(h.turn).toBe(0);
-    expect(h.kontra).toBeNull();
+    expect(h.kontras).toEqual([]);
   });
 
   it('1v1 works like 2v1: the caller declares, the other player answers kontra or play', () => {
@@ -122,12 +123,61 @@ describe('declarations', () => {
     expect(h.phase).toBe('kontra');
     expect(h.turn).toBe(0);
     h = applyMove(h, { type: 'kontra', seat: 0, kontra: true });
+    // The caller may double it back, and so on up to the mordkontra.
+    for (const seat of [1, 0, 1]) {
+      expect(h.phase).toBe('kontra');
+      expect(h.kontraQueue).toEqual([seat]);
+      h = applyMove(h, { type: 'kontra', seat, kontra: true });
+    }
+    expect(h.kontras).toEqual([0, 1, 0, 1]);
     expect(h.phase).toBe('play');
-    expect(h.kontra).toBe(0);
     expect(h.turn).toBe(1);
   });
 
-  it('a kontra by one opponent ends the question and doubles what the hand is worth', () => {
+  it('every doubling step multiplies the result: 2, 4, 8, 16 times', () => {
+    for (let level = 0; level <= 4; level++) {
+      const h = scenario({ mode: '1v1', hands: ['Ap', '9p'], trump: 'tok' });
+      h.kontras = [1, 0, 1, 0].slice(0, level);
+      const end = play(play(h, 0, 'Ap'), 1, '9p');
+      expect(end.result).toEqual({ winnerSide: 0, amount: 18 * 2 ** level, reason: 'allTricks', kontra: level });
+    }
+  });
+
+  it('2v1: after a rekontra both opponents may say szubkontra', () => {
+    let h = startHand('2v1', 2, mulberry32(6));
+    h = applyMove(h, { type: 'callTrump', seat: 0, suit: h.hands[0]![0]!.suit });
+    h = applyMove(h, { type: 'declare', seat: 0, kind: 'none' });
+    h = applyMove(h, { type: 'kontra', seat: 1, kontra: true });
+    expect(h.kontraQueue).toEqual([0]);
+    h = applyMove(h, { type: 'kontra', seat: 0, kontra: true });
+    expect(h.kontraQueue).toEqual([1, 2]);
+    h = applyMove(h, { type: 'kontra', seat: 1, kontra: false });
+    h = applyMove(h, { type: 'kontra', seat: 2, kontra: true });
+    h = applyMove(h, { type: 'kontra', seat: 0, kontra: false });
+    expect(h.phase).toBe('play');
+    expect(h.turn).toBe(0);
+    expect(h.kontras).toEqual([1, 0, 2]);
+  });
+
+  it('2v2: the rekontra question does not give the secret teams away', () => {
+    let h = startHand('2v2', 3, mulberry32(8));
+    h = applyMove(h, { type: 'callCard', seat: 0, card: c('Az') });
+    h = applyMove(h, { type: 'declare', seat: 0, kind: 'none' });
+    h.sides = [0, 1, 0, 1];
+    const k = applyMove(h, { type: 'kontra', seat: 1, kontra: true });
+    // Seat 3 is an opponent, but nobody knows that yet: it is asked and may only play.
+    expect(k.kontraQueue).toEqual([2, 3, 0]);
+    const passed = applyMove(k, { type: 'kontra', seat: 2, kontra: false });
+    expect(legalMoves(passed, 3)).toEqual([{ type: 'kontra', seat: 3, kontra: false }]);
+    // Once the partner says rekontra himself, the teams are known and only the opponents are asked.
+    const re = applyMove(k, { type: 'kontra', seat: 2, kontra: true });
+    expect(re.kontraQueue).toEqual([3, 1]);
+    // If the caller says it, the partner stays hidden.
+    const byCaller = applyMove(applyMove(passed, { type: 'kontra', seat: 3, kontra: false }), { type: 'kontra', seat: 0, kontra: true });
+    expect(byCaller.kontraQueue).toEqual([1, 2, 3]);
+  });
+
+  it('a kontra by one opponent doubles what the hand is worth', () => {
     let h = startHand('2v2', 3, mulberry32(8));
     h = applyMove(h, { type: 'callCard', seat: 0, card: c('Az') });
     h = applyMove(h, { type: 'declare', seat: 0, kind: 'none' });
@@ -140,8 +190,10 @@ describe('declarations', () => {
     const kontraSeat = [second, third].find((s) => h.sides[s] !== h.sides[h.caller])!;
     if (kontraSeat === third) h = applyMove(h, { type: 'kontra', seat: second, kontra: false });
     h = applyMove(h, { type: 'kontra', seat: kontraSeat, kontra: true });
+    expect(h.kontras).toEqual([kontraSeat]);
+    while (h.phase === 'kontra') h = applyMove(h, { type: 'kontra', seat: h.turn, kontra: false });
     expect(h.phase).toBe('play');
-    expect(h.kontra).toBe(kontraSeat);
+    expect(h.turn).toBe(0);
 
     // Same table as always, then doubled: opponents under 33 with a trick are worth 4, so 8.
     h.hands = [['9m'], ['9p'], ['9z'], ['Um']].map((codes) => codes.map(c));
@@ -152,7 +204,7 @@ describe('declarations', () => {
     h.turn = 0;
     h.trumpSuit = 'tok';
     h = play(play(play(play(h, 0, '9m'), 1, '9p'), 2, '9z'), 3, 'Um');
-    expect(h.result).toMatchObject({ kontra: true, amount: 8, reason: 'lastTrick' });
+    expect(h.result).toMatchObject({ kontra: 1, amount: 8, reason: 'lastTrick' });
   });
 
   it('the caller can forfeit before playing: everybody else goes down 6', () => {
@@ -163,7 +215,7 @@ describe('declarations', () => {
     expect(hasMove(h, 0, { type: 'forfeit', seat: 0 })).toBe(true);
     h = applyMove(h, { type: 'forfeit', seat: 0 });
     expect(h.phase).toBe('ended');
-    expect(h.result).toEqual({ winnerSide: 1, amount: 6, reason: 'forfeit', kontra: false });
+    expect(h.result).toEqual({ winnerSide: 1, amount: 6, reason: 'forfeit', kontra: 0 });
     expect(h.sides).toEqual([0, 1, 1, 1]);
   });
 
@@ -281,7 +333,7 @@ describe('"Kész!" claims', () => {
 
   it('a correct claim wins and scores by the loser side', () => {
     const h = applyMove(claimScenario([70, 0, 0], [3, 0, 0]), { type: 'claim', seat: 0 });
-    expect(h.result).toEqual({ winnerSide: 0, amount: 6, reason: 'claim', kontra: false });
+    expect(h.result).toEqual({ winnerSide: 0, amount: 6, reason: 'claim', kontra: 0 });
     expect(h.phase).toBe('ended');
   });
 
@@ -294,7 +346,7 @@ describe('"Kész!" claims', () => {
 
   it('a false claim gives the hand to the other side, scored by the claimer\'s points', () => {
     const a = applyMove(claimScenario([50, 0, 0], [3, 0, 0]), { type: 'claim', seat: 0 });
-    expect(a.result).toEqual({ winnerSide: 1, amount: 2, reason: 'falseClaim', kontra: false });
+    expect(a.result).toEqual({ winnerSide: 1, amount: 2, reason: 'falseClaim', kontra: 0 });
     const b = applyMove(claimScenario([20, 0, 0], [1, 0, 0]), { type: 'claim', seat: 0 });
     expect(b.result).toMatchObject({ winnerSide: 1, amount: 4 });
     const d = applyMove(claimScenario([0, 0, 0], [0, 0, 0]), { type: 'claim', seat: 0 });
@@ -331,7 +383,7 @@ describe('Snapszer and durkó', () => {
     h = play(h, 0, '9p');
     h = play(h, 1, 'Ap');
     h = play(h, 2, 'Tz');
-    expect(h.result).toEqual({ winnerSide: 1, amount: 12, reason: 'snapszerFailed', kontra: false });
+    expect(h.result).toEqual({ winnerSide: 1, amount: 12, reason: 'snapszerFailed', kontra: 0 });
   });
 
   it('durkó fails immediately when the other side wins a trick: opponents get 32', () => {
@@ -340,7 +392,7 @@ describe('Snapszer and durkó', () => {
     h = play(h, 0, '9p');
     h = play(h, 1, 'Ap');
     h = play(h, 2, 'Tz');
-    expect(h.result).toEqual({ winnerSide: 1, amount: 32, reason: 'durkoFailed', kontra: false });
+    expect(h.result).toEqual({ winnerSide: 1, amount: 32, reason: 'durkoFailed', kontra: 0 });
   });
 
   it('a Snapszer holder pressing "Kész!" with 66 wins 12', () => {
@@ -350,7 +402,7 @@ describe('Snapszer and durkó', () => {
     h.tricksWon = [4, 0, 0];
     h.tricksPlayed = 4;
     h.claimWindow = 0;
-    expect(applyMove(h, { type: 'claim', seat: 0 }).result).toEqual({ winnerSide: 0, amount: 12, reason: 'snapszerWon', kontra: false });
+    expect(applyMove(h, { type: 'claim', seat: 0 }).result).toEqual({ winnerSide: 0, amount: 12, reason: 'snapszerWon', kontra: 0 });
   });
 
   it('a Snapszer holder pressing "Kész!" without 66 loses 12', () => {
@@ -360,18 +412,18 @@ describe('Snapszer and durkó', () => {
     h.tricksWon = [3, 0, 0];
     h.tricksPlayed = 3;
     h.claimWindow = 0;
-    expect(applyMove(h, { type: 'claim', seat: 0 }).result).toEqual({ winnerSide: 1, amount: 12, reason: 'snapszerFailed', kontra: false });
+    expect(applyMove(h, { type: 'claim', seat: 0 }).result).toEqual({ winnerSide: 1, amount: 12, reason: 'snapszerFailed', kontra: 0 });
   });
 
-  it('winning every trick scores 22, or 32 with durkó declared', () => {
+  it('winning every trick scores 18, or 32 with durkó declared', () => {
     const oneCard = () => scenario({ mode: '2v1', hands: ['Ap', '9p', '9z'], trump: 'tok' });
     let h = play(play(play(oneCard(), 0, 'Ap'), 1, '9p'), 2, '9z');
-    expect(h.result).toEqual({ winnerSide: 0, amount: 22, reason: 'allTricks', kontra: false });
+    expect(h.result).toEqual({ winnerSide: 0, amount: 18, reason: 'allTricks', kontra: 0 });
 
     h = oneCard();
     h.declaration = { kind: 'durko', side: 0, by: 0 };
     h = play(play(play(h, 0, 'Ap'), 1, '9p'), 2, '9z');
-    expect(h.result).toEqual({ winnerSide: 0, amount: 32, reason: 'durkoWon', kontra: false });
+    expect(h.result).toEqual({ winnerSide: 0, amount: 32, reason: 'durkoWon', kontra: 0 });
   });
 
   it('without a claim the last trick wins, scored by the loser side', () => {
@@ -381,7 +433,7 @@ describe('Snapszer and durkó', () => {
     h.tricksPlayed = 2;
     h.points = [10, 40, 0];
     h = play(play(play(h, 0, 'Ap'), 1, '9p'), 2, '9z');
-    expect(h.result).toEqual({ winnerSide: 0, amount: 2, reason: 'lastTrick', kontra: false });
+    expect(h.result).toEqual({ winnerSide: 0, amount: 2, reason: 'lastTrick', kontra: 0 });
   });
 
   it('having 66 but not claiming loses if the other side wins the last trick', () => {
@@ -409,6 +461,43 @@ describe('pairs', () => {
     t = play(t, 0, 'Kt', true);
     t = play(t, 1, '9t');
     expect(t.points[0]).toBe(4 + 40);
+  });
+
+  it('2v2: a trick of the partner is enough for the pair to count, once the called card is out', () => {
+    const table = (called: string) => {
+      const h = scenario({ mode: '2v2', hands: ['Kt Ft', '9z 9p', 'Um Up', '9m Uz'], trump: 'tok' });
+      h.calledCard = c(called);
+      h.sides = [0, 1, 0, 1];
+      h.tricksWon = [0, 0, 1, 0];
+      h.tricksPlayed = 1;
+      h.points = [0, 0, 26, 0];
+      h.won[2] = [c('Am')];
+      return h;
+    };
+    // The called card is already out: the 40 counts at once and makes 66 with the partner's 26.
+    const open = applyMove(table('Am'), { type: 'play', seat: 0, card: c('Kt'), meld: true, enough: true });
+    expect(open.result).toMatchObject({ winnerSide: 0, reason: 'claim' });
+    expect(open.points[0]).toBe(40);
+
+    // The called card is still hidden: crediting the pair now would show who the partner is.
+    let hidden = play(table('Um'), 0, 'Kt', true);
+    expect(hidden.pendingMeld[0]).toBe(40);
+    hidden = play(play(hidden, 1, '9z'), 2, 'Um');
+    expect(hidden.pendingMeld[0]).toBe(0);
+    expect(hidden.points[0]).toBe(40);
+  });
+
+  it('2v2: a trick of the opponents does not make the pair count, and neither does an ally in 2v1', () => {
+    const h = scenario({ mode: '2v2', hands: ['Kt Ft', '9z 9p', 'Um Up', '9m Uz'], trump: 'tok' });
+    h.calledCard = c('Am');
+    h.won[1] = [c('Am')];
+    h.sides = [0, 1, 0, 1];
+    h.tricksWon = [0, 1, 0, 0];
+    expect(play(h, 0, 'Kt', true).pendingMeld[0]).toBe(40);
+
+    const three = scenario({ mode: '2v1', hands: ['9z 9p', 'Kt Ft', 'Um Up'], trump: 'tok', turn: 1 });
+    three.tricksWon = [0, 0, 1];
+    expect(play(three, 1, 'Kt', true).pendingMeld[1]).toBe(40);
   });
 
   it('a pair that loses its trick stays pending', () => {
@@ -620,7 +709,7 @@ describe('"Elég!" together with a pair', () => {
   it('claims at once, counting the pair: 66 or more wins the hand', () => {
     const done = enough(pairHand(50, 2));
     expect(done.phase).toBe('ended');
-    expect(done.result).toEqual({ winnerSide: 0, amount: 6, reason: 'claim', kontra: false });
+    expect(done.result).toEqual({ winnerSide: 0, amount: 6, reason: 'claim', kontra: 0 });
   });
 
   it('with too few points the claim is false and the hand is lost', () => {

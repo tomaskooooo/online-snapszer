@@ -62,7 +62,7 @@ export function createBareHand(mode: Mode, dealer: number): HandState {
     declaration: null,
     declareQueue: [],
     special: null,
-    kontra: null,
+    kontras: [],
     kontraQueue: [],
     turn: leader,
     trick: [],
@@ -95,7 +95,7 @@ function computeSides(h: HandState): number[] {
 
 export function startHand(mode: Mode, dealer: number, rng: Rng, special = false): HandState {
   const h = createBareHand(mode, dealer);
-  const deck = shuffle(makeDeck(mode), rng);
+  const deck = shuffle(makeDeck(), rng);
   const order = seatOrder(h.leader, h.n);
   const deal = (count: number) => {
     for (const s of order) for (let i = 0; i < count; i++) h.hands[s]!.push(deck.shift()!);
@@ -142,6 +142,25 @@ export function calledCardOut(h: HandState): boolean {
 /** "Elég!" may be said: never in the deciding round, and in 2v2 not before the called card is out. */
 export function claimsOpen(h: HandState): boolean {
   return !h.special && (h.mode !== '2v2' || calledCardOut(h));
+}
+
+/** Kontra, rekontra, szubkontra, mordkontra: each one doubles the hand again. */
+export const MAX_KONTRAS = 4;
+
+/** The side that may double next: the opponents and the caller's side take turns. */
+const kontraSide = (h: HandState): number => (h.kontras.length % 2 === 0 ? 1 : 0);
+
+/**
+ * Who is asked about the next doubling, starting after `from`. In 2v2 the teams are secret, so
+ * everybody whose side is not public yet is asked, even those who can only answer "Játék".
+ */
+function kontraQueueAfter(h: HandState, from: number): number[] {
+  if (h.kontras.length >= MAX_KONTRAS) return [];
+  const partnerShown = h.kontras.some((s) => s !== h.caller && h.sides[s] === 0);
+  const isPublic = (s: number) => h.mode !== '2v2' || partnerShown || s === h.caller || h.kontras.includes(s);
+  return seatOrder(from, h.n)
+    .slice(1)
+    .filter((s) => !isPublic(s) || h.sides[s] === kontraSide(h));
 }
 
 // ---------------------------------------------------------------------------
@@ -208,7 +227,7 @@ export function legalMoves(h: HandState, seat: number): Move[] {
 
   if (h.phase === 'callCard') {
     if (seat !== h.caller) return [];
-    for (const card of makeDeck(h.mode)) moves.push({ type: 'callCard', seat, card });
+    for (const card of makeDeck()) moves.push({ type: 'callCard', seat, card });
     moves.push({ type: 'forfeit', seat });
     return moves;
   }
@@ -227,9 +246,8 @@ export function legalMoves(h: HandState, seat: number): Move[] {
 
   if (h.phase === 'kontra') {
     if (h.kontraQueue[0] !== seat) return [];
-    // The caller's own partner is asked like everybody else (so nobody can tell who it is),
-    // but he may only play.
-    if (h.sides[seat] === h.sides[h.caller]) return [{ type: 'kontra', seat, kontra: false }];
+    // Somebody on the other side may be asked too (so nobody can tell the teams), but may only play.
+    if (h.sides[seat] !== kontraSide(h)) return [{ type: 'kontra', seat, kontra: false }];
     return [
       { type: 'kontra', seat, kontra: true },
       { type: 'kontra', seat, kontra: false },
@@ -291,9 +309,9 @@ export function tableAmount(loserPoints: number, loserTricks: number): number {
 type PlainResult = Omit<HandResult, 'kontra'>;
 
 function endHand(h: HandState, result: PlainResult): void {
-  const doubled = h.kontra !== null;
+  const kontra = h.kontras.length;
   h.phase = 'ended';
-  h.result = { ...result, amount: result.amount * (doubled ? 2 : 1), kontra: doubled };
+  h.result = { ...result, amount: result.amount * 2 ** kontra, kontra };
   h.claimWindow = null;
 }
 
@@ -327,12 +345,27 @@ function finishPlayedOut(h: HandState): void {
   for (const side of [0, 1]) {
     if (h.tricksPlayed > 0 && sideStats(h, side).tricks === h.tricksPlayed) {
       const durko = h.declaration?.kind === 'durko' && h.declaration.side === side;
-      endHand(h, { winnerSide: side, amount: durko ? 32 : 22, reason: durko ? 'durkoWon' : 'allTricks' });
+      endHand(h, { winnerSide: side, amount: durko ? 32 : 18, reason: durko ? 'durkoWon' : 'allTricks' });
       return;
     }
   }
   const winnerSide = h.sides[h.lastTrickWinner!]!;
   endHand(h, tableResult(h, winnerSide, 1 - winnerSide, 'lastTrick'));
+}
+
+/**
+ * Pair points count once their owner has won a trick. In 2v2 a partner's trick is enough too,
+ * but only from the moment the called card is out: earlier it would give away the secret teams.
+ */
+function settleMelds(h: HandState): void {
+  const teamCounts = h.mode === '2v2' && calledCardOut(h);
+  h.pendingMeld.forEach((points, seat) => {
+    if (points === 0) return;
+    const tricks = teamCounts ? sideStats(h, h.sides[seat]!).tricks : h.tricksWon[seat]!;
+    if (tricks === 0) return;
+    h.points[seat]! += points;
+    h.pendingMeld[seat] = 0;
+  });
 }
 
 function resolveTrick(h: HandState): void {
@@ -343,14 +376,11 @@ function resolveTrick(h: HandState): void {
   h.won[winner]!.push(...cards);
   h.tricksWon[winner]!++;
   h.points[winner]! += cards.reduce((sum, c) => sum + cardPoints(c), 0);
-  if (h.pendingMeld[winner]! > 0) {
-    h.points[winner]! += h.pendingMeld[winner]!;
-    h.pendingMeld[winner] = 0;
-  }
   h.tricksPlayed++;
   h.lastTrick = h.trick;
   h.lastTrickWinner = winner;
   h.trick = [];
+  settleMelds(h);
 
   const decl = h.declaration;
   if (decl && h.sides[winner] !== decl.side) {
@@ -403,7 +433,7 @@ export function applyMove(prev: HandState, move: Move): HandState {
       } else {
         // Everyone except the caller may now answer with a kontra.
         h.phase = 'kontra';
-        h.kontraQueue = Array.from({ length: h.n - 1 }, (_, i) => (h.caller + 1 + i) % h.n);
+        h.kontraQueue = kontraQueueAfter(h, h.caller);
         h.turn = h.kontraQueue[0]!;
       }
       break;
@@ -411,8 +441,9 @@ export function applyMove(prev: HandState, move: Move): HandState {
     case 'kontra':
       h.kontraQueue.shift();
       if (move.kontra) {
-        h.kontra = seat;
-        h.kontraQueue = [];
+        // The other side may double it back.
+        h.kontras.push(seat);
+        h.kontraQueue = kontraQueueAfter(h, seat);
       }
       if (h.kontraQueue.length === 0) {
         h.phase = 'play';
@@ -439,10 +470,10 @@ export function applyMove(prev: HandState, move: Move): HandState {
       if (move.meld) {
         const points = move.card.suit === h.trumpSuit ? 40 : 20;
         h.lastMeld = { seat, suit: move.card.suit, points, trick: h.tricksPlayed };
-        if (h.tricksWon[seat]! > 0) h.points[seat]! += points;
-        else h.pendingMeld[seat]! += points;
+        h.pendingMeld[seat]! += points;
         h.claimWindow = seat;
       }
+      settleMelds(h); // the card just played may be the called one
       if (h.trick.length === h.n) resolveTrick(h);
       else h.turn = (seat + 1) % h.n;
       if (move.enough && h.phase !== 'ended') resolveClaim(h, seat);
