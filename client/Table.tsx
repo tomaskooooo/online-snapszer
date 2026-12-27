@@ -1,10 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { cardId, cardPoints, currentWinner, rankIndex, sameCard, type Card, type LobbyView, type Move, type Suit } from '../src';
 import { CardBack, CardFace, SuitIcon, cardLabel } from './Card';
 import { FolkBorder, PalinkaSet, PlatePair, Pogacsa, Shelf, TulipJug } from './Folk';
 import { Hand, type DragState } from './Hand';
 import { KONTRA_NAME, REASON_TEXT, SUIT_NAME, tricksText } from './labels';
 import { formatClock, useCountdown } from './useCountdown';
+
+// three.js is big, so it is only fetched when a table is shown.
+const Scene = lazy(() => import('./Scene'));
+
+const VIEW_KEY = 'snapszer:view';
+function wants3d(): boolean {
+  try {
+    if (localStorage.getItem(VIEW_KEY) === '2d') return false;
+  } catch {
+    // Storage blocked: just use the default.
+  }
+  return !!document.createElement('canvas').getContext('webgl2');
+}
 
 type PlayMove = Extract<Move, { type: 'play' }>;
 
@@ -33,6 +46,20 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
   const [manual, setManual] = useState<string[] | null>(null);
   const [dragState, setDragState] = useState<DragState>('idle');
   const [notice, setNotice] = useState('');
+  const [is3d, setIs3d] = useState(wants3d);
+  const [settled, setSettled] = useState(true);
+  const [winner3d, setWinner3d] = useState<number | null>(null);
+  const switchView = () => {
+    setIs3d(!is3d);
+    settledRef.current = true;
+    setSettled(true);
+    setWinner3d(null);
+    try {
+      localStorage.setItem(VIEW_KEY, is3d ? '2d' : '3d');
+    } catch {
+      // Not remembered, but it still switches.
+    }
+  };
   const secondsLeft = useCountdown(view.turnDeadline, view.serverTime);
 
   // A freshly declared 20 or 40 gets a full-screen celebration for everybody at the table.
@@ -40,15 +67,21 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
   const meldKey = meld ? `${match.handNumber}:${meld.trick}` : null;
   const seenMeld = useRef<string | null | undefined>(undefined);
   const [celebration, setCelebration] = useState<NonNullable<typeof meld> | null>(null);
+  const settledRef = useRef(true);
   useEffect(() => {
+    // On the 3D table the pair is cheered once its card has really come down.
+    if (!settledRef.current) return;
     // The first render only records what is already there, so a reload does not replay old news.
     const isNew = seenMeld.current !== undefined && meldKey !== null && meldKey !== seenMeld.current;
     seenMeld.current = meldKey;
     if (!isNew || !meld) return;
     setCelebration(meld);
+  }, [meldKey, settled]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!celebration) return;
     const timer = setTimeout(() => setCelebration(null), 3400);
     return () => clearTimeout(timer);
-  }, [meldKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [celebration]);
 
   useEffect(() => setManual(null), [match.handNumber]);
 
@@ -76,10 +109,15 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
   const send = (move: Move) => run(() => actions.move({ ...move, seat: me }));
 
   // A card dropped on the table. Kings and Felsős that can form a pair ask how to play them first.
-  const playCard = (card: Card) => {
-    if (!isMyTurn || !playable.has(cardId(card))) return;
-    if (melds.some((m) => sameCard(m.card, card))) setPending(card);
-    else send({ type: 'play', seat: me, card });
+  // Says whether it was really sent.
+  const playCard = (card: Card): boolean => {
+    if (busy || !isMyTurn || !playable.has(cardId(card))) return false;
+    if (melds.some((m) => sameCard(m.card, card))) {
+      setPending(card);
+      return false;
+    }
+    send({ type: 'play', seat: me, card });
+    return true;
   };
   const rejectCard = () => {
     setNotice(isMyTurn ? 'Ezt a lapot most nem játszhatod ki.' : 'Most nem te jössz.');
@@ -101,6 +139,18 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
     const kept = manual.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
     return [...kept, ...sortedHand.filter((c) => !manual.includes(cardId(c)))];
   }, [manual, sortedHand]);
+
+  // The result waits until the last cards have landed on the 3D table, but never for long.
+  const ended = hand.phase === 'ended';
+  const [showEnd, setShowEnd] = useState(ended);
+  useEffect(() => {
+    if (!ended) {
+      setShowEnd(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowEnd(true), !is3d ? 0 : settled ? 350 : 7000);
+    return () => clearTimeout(timer);
+  }, [ended, settled, is3d]);
 
   const trickCards = hand.trick.length > 0 ? hand.trick : (hand.lastTrick ?? []);
   const showingLast = hand.trick.length === 0 && trickCards.length > 0;
@@ -189,7 +239,19 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
   // The other players in the order they sit after me.
   const myIndex = active.indexOf(me);
   const around = iPlay ? [...active.slice(myIndex + 1), ...active.slice(0, myIndex)] : active;
-  const opponents = around.map(opponent);
+  const opponents = is3d ? null : around.map(opponent);
+  const nameTag = (seat: number) => (
+    <>
+      <b>
+        {players[seat]!.bot && <span aria-hidden>🤖 </span>}
+        {name(seat)}
+      </b>
+      {hand.caller === seat && <span className="tag">hívó</span>}
+      {kontraTags(seat)}
+      <small>{stats(seat)}</small>
+      {clock(seat)}
+    </>
+  );
 
   const playersList = (
     <ul className="players" aria-label="Játékosok">
@@ -280,7 +342,37 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
   );
 
   return (
-    <div className="table-screen">
+    <div className={`table-screen ${is3d ? `is3d${settled ? '' : ' moving'}` : ''}`}>
+      {is3d && (
+        <Suspense fallback={<p className="scene-loading">Terítjük az asztalt…</p>}>
+          <Scene
+            state={{
+              handNumber: match.handNumber,
+              me,
+              cards: iPlay ? shownHand : [],
+              playable,
+              canPlay: isMyTurn && !busy,
+              busy,
+              opponents: around.map((seat) => ({ seat, cards: hand.handSizes[seat]! })),
+              turn: ended ? null : hand.turn,
+              trick: hand.trick,
+              lastTrick: hand.lastTrick ?? [],
+              tricks: hand.tricksWon,
+              trump: hand.trumpSuit,
+            }}
+            label={nameTag}
+            onPlay={playCard}
+            onReject={rejectCard}
+            onReorder={setManual}
+            onSettled={(v) => {
+              settledRef.current = v;
+              setSettled(v);
+            }}
+            onWinner={setWinner3d}
+            onFail={() => setIs3d(false)}
+          />
+        </Suspense>
+      )}
       <header className="topbar">
         <span className="brand">Snapszer <em>online</em></span>
         <div className="scores" aria-label="Hátralévő pontok">
@@ -299,6 +391,9 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
           <span>
             {hand.mode} · {match.handNumber}. leosztás
           </span>
+          <button className="link" onClick={switchView} title={is3d ? 'Egyszerű, lapos nézet' : 'Térbeli asztal'}>
+            {is3d ? '2D nézet' : '3D nézet'}
+          </button>
           <button className="link" onClick={() => setShowRules(true)}>
             Szabályok
           </button>
@@ -311,11 +406,13 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
 
       <div className="stage">
       <aside className="side side-left" aria-label="Játékosok">
-        <PlatePair />
+        {!is3d && <PlatePair />}
         {playersList}
-        <Shelf>
-          <TulipJug className="shelf-jug" />
-        </Shelf>
+        {!is3d && (
+          <Shelf>
+            <TulipJug className="shelf-jug" />
+          </Shelf>
+        )}
       </aside>
 
       <div className="board">
@@ -346,7 +443,7 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
             <p className="call-help">A színe lesz az adutt. Akinél az a lap van, az a titkos társad; ha a sajátodat nevezed meg, egyedül játszol.</p>
             <CardPicker moves={legal} busy={busy} onPick={send} />
           </div>
-        ) : (
+        ) : is3d ? null : (
         <div className={`table-top drop-${dragState}`} data-dropzone="table">
           {hand.trumpSuit && <SuitIcon suit={hand.trumpSuit} size="46%" className="table-adu" />}
           <div className={`trick ${showingLast ? 'last' : ''}`}>
@@ -364,7 +461,7 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
         </div>
         )}
 
-        {!showingLast && hand.lastTrick && hand.lastTrick.length > 0 && (
+        {!is3d && !showingLast && hand.lastTrick && hand.lastTrick.length > 0 && (
           <div className="last-row">
             <small>Előző ütés</small>
             {hand.lastTrick.map((p) => (
@@ -376,10 +473,16 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
 
       <section className="dock">
         {role && <p className="role">{role}</p>}
-        {status && (
-          <p className="status" aria-live="polite">
-            {status}
+        {winner3d !== null ? (
+          <p className="status won" aria-live="polite">
+            {winner3d === me ? 'Te viszed' : `${name(winner3d)} viszi`} az ütést
           </p>
+        ) : (
+          status && (
+            <p className="status" aria-live="polite">
+              {status}
+            </p>
+          )
         )}
 
         {hand.phase === 'callTrump' && hand.caller === me && (
@@ -486,7 +589,16 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
         )}
 
         {notice && <p className="away">{notice}</p>}
-        {iPlay && (
+        {iPlay && is3d && (
+          <div className="key-hand" role="group" aria-label="Lapjaid">
+            {shownHand.map((c) => (
+              <button key={cardId(c)} aria-disabled={!isMyTurn || !playable.has(cardId(c))} onClick={() => playCard(c)}>
+                {cardLabel(c)}
+              </button>
+            ))}
+          </div>
+        )}
+        {iPlay && !is3d && (
           <Hand
             cards={shownHand}
             playable={playable}
@@ -501,10 +613,12 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
 
       <aside className="side side-right" aria-label="Játékinformáció">
         {infoPanel}
-        <Shelf>
-          <PalinkaSet className="shelf-palinka" />
-          <Pogacsa className="shelf-pogacsa" />
-        </Shelf>
+        {!is3d && (
+          <Shelf>
+            <PalinkaSet className="shelf-palinka" />
+            <Pogacsa className="shelf-pogacsa" />
+          </Shelf>
+        )}
       </aside>
       </div>
 
@@ -612,7 +726,7 @@ export function Table({ view, busy, run, actions, onLeave }: Props) {
 
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
 
-      {hand.phase === 'ended' && <HandEnd view={view} busy={busy} run={run} actions={actions} onLeave={onLeave} />}
+      {ended && showEnd && <HandEnd view={view} busy={busy} run={run} actions={actions} onLeave={onLeave} />}
     </div>
   );
 }

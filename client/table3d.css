@@ -1,0 +1,365 @@
+/* =========================================================================
+   The 3D table: the picture fills the window and everything else floats on
+   it as glass. The flat view (table.css) is untouched; it stays as a fallback.
+   ========================================================================= */
+.is3d {
+  --glass: rgba(28, 17, 10, 0.56);
+  --muted: #eadfc4;
+  --glass-line: rgba(255, 236, 200, 0.26);
+  /* The strip at the bottom that belongs to the cards in the hand. */
+  --fan: 29dvh;
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  display: block;
+  overflow: hidden;
+  background: #1c110a;
+}
+.scene,
+.scene-canvas {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.scene-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #f3e4b6;
+  font-weight: 700;
+}
+.glass,
+.is3d .topbar,
+.is3d .side,
+.is3d .status,
+.is3d .role,
+.is3d .away,
+.is3d .me-bar,
+.is3d .call-panel,
+.is3d .dialog {
+  background: linear-gradient(145deg, rgba(255, 244, 220, 0.15), rgba(255, 244, 220, 0.03) 42%), var(--glass);
+  border: 1px solid var(--glass-line);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 235, 0.32),
+    inset 0 -1px 0 rgba(255, 250, 235, 0.07),
+    0 10px 30px rgba(0, 0, 0, 0.36);
+}
+
+/* ---- name tags in front of the players ---------------------------------- */
+.name-tag {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px 8px;
+  max-width: min(320px, 46vw);
+  padding: 4px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: 0.92rem;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(28, 17, 10, 0.72);
+}
+.name-tag b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.name-tag small {
+  color: #e6d6b4;
+}
+.name-tag .tag {
+  margin: 0;
+}
+.name-tag.turn {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(242, 184, 75, 0.55), 0 0 22px rgba(242, 184, 75, 0.45);
+}
+
+/* ---- the frame ----------------------------------------------------------- */
+.is3d .topbar {
+  position: absolute;
+  z-index: 3;
+  left: 10px;
+  right: 10px;
+  top: max(8px, env(safe-area-inset-top));
+  padding: 5px 14px;
+  border-radius: 16px;
+}
+.is3d .folk-border {
+  display: none;
+}
+.is3d .meta {
+  color: #e6d6b4;
+}
+.is3d .stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
+  background: none;
+  pointer-events: none;
+}
+.is3d .stage button,
+.is3d .side,
+.is3d .call-panel,
+.is3d .me-bar {
+  pointer-events: auto;
+}
+.is3d .board {
+  position: absolute;
+  inset: 62px 8px calc(var(--fan) + 20px);
+  padding: 0;
+  overflow: visible;
+}
+.is3d .opps {
+  display: none;
+}
+.is3d .chip {
+  background: rgba(28, 17, 10, 0.72);
+}
+.is3d .chip.adu {
+  background: var(--card-bg);
+  padding: 3px 12px;
+}
+.is3d .chip.adu .suit-icon {
+  height: 24px !important;
+}
+.is3d .chip.warn {
+  background: rgba(150, 40, 32, 0.85);
+}
+.is3d .call-panel {
+  border-radius: 22px;
+}
+
+/* What happens now stands at the top; the buttons stand just above the cards. */
+.is3d .stage > .dock > .status,
+.is3d .stage > .dock > .role {
+  position: fixed;
+  left: 50%;
+  top: 62px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(560px, 94vw);
+}
+.is3d .stage > .dock > .role {
+  top: 98px;
+  font-size: 0.82rem;
+  background: rgba(28, 17, 10, 0.6);
+}
+/* ---- what to do now, just above the cards --------------------------------- */
+.is3d .dock {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(var(--fan) + 12px);
+  padding: 0;
+  gap: 8px;
+  background: none;
+  border: 0;
+}
+.is3d .status,
+.is3d .role,
+.is3d .away {
+  padding: 5px 16px;
+  border-radius: 999px;
+  font-size: 0.95rem;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.is3d .status.won {
+  color: #ffdc8f;
+  border-color: var(--accent);
+}
+.is3d .actions .btn:not(.primary):not(.kontra):not(.kesz):not(.suit-btn) {
+  background: rgba(28, 17, 10, 0.72);
+}
+/* The buttons wait until the cards on the table have been swept away. */
+.is3d.moving .dock .actions {
+  visibility: hidden;
+}
+.is3d .actions .btn {
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+}
+.is3d .me-bar {
+  width: auto;
+  border-radius: 999px;
+  padding: 2px 14px;
+  font-size: 0.85rem;
+  color: #e6d6b4;
+}
+.key-hand {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
+.key-hand:focus-within {
+  opacity: 1;
+}
+.key-hand button {
+  pointer-events: none;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: #2a190e;
+}
+.key-hand button[aria-disabled='true'] {
+  opacity: 0.5;
+}
+.is3d .overlay {
+  background: rgba(14, 8, 4, 0.42);
+}
+.is3d .dialog {
+  --glass: rgba(34, 20, 12, 0.72);
+}
+
+@media (min-width: 900px) {
+  .is3d .stage > .side {
+    position: absolute;
+    top: 66px;
+    width: clamp(200px, 18vw, 270px);
+    max-height: calc(100dvh - 90px);
+    gap: 10px;
+    padding: 12px;
+    border-radius: 22px;
+  }
+  .is3d .side::before {
+    content: '';
+    flex: none;
+    height: 14px;
+    margin: -2px 4px 0;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='14' viewBox='0 0 60 14'%3E%3Cg fill='%23d8323c'%3E%3Cpath d='M15 13C9 11 9 4 11 2l2.5 3L15 1l1.5 4L19 2c2 2 2 9-4 11z'/%3E%3C/g%3E%3Cg fill='%2367b15f'%3E%3Cpath d='M23 9q6-7 11-1q-6 5-11 1zM55 9q-6-7-11-1q6 5 11 1z'/%3E%3C/g%3E%3Ccircle cx='39' cy='7' r='4.2' fill='%23f3b92f'/%3E%3Ccircle cx='39' cy='7' r='1.8' fill='%23b81f2d'/%3E%3C/svg%3E") center / 60px 14px repeat-x;
+  }
+  .is3d .side-left {
+    left: 10px;
+  }
+  .is3d .side-right {
+    right: 10px;
+  }
+  .is3d .players {
+    gap: 6px;
+  }
+  .is3d .pl {
+    padding: 6px 8px;
+    background: rgba(0, 0, 0, 0.24);
+    border-width: 1px;
+  }
+  .is3d .pl-avatar {
+    width: 32px;
+    height: 32px;
+    font-size: 1rem;
+  }
+  .is3d .pl-score b {
+    font-size: 1.5rem;
+  }
+  .is3d .info {
+    gap: 8px;
+  }
+  .is3d .info-adu {
+    padding: 8px;
+    border-width: 2px;
+    border-radius: 16px;
+  }
+  .is3d .info-adu .suit-icon {
+    height: 60px !important;
+  }
+  .is3d .info-adu b {
+    font-size: 1.2rem;
+  }
+  .is3d .info-none {
+    padding: 6px 0;
+  }
+  .is3d .info-box,
+  .is3d .info-team {
+    padding: 8px;
+    background: rgba(0, 0, 0, 0.24);
+  }
+  .is3d .info-box .card.size-small {
+    --w: 62px;
+  }
+  .is3d .info-box .card.size-tiny {
+    --w: 42px;
+  }
+  .is3d .stage > .board {
+    inset: 66px clamp(220px, 20vw, 292px) calc(var(--fan) + 70px);
+    padding: 0;
+  }
+  .is3d .stage > .dock {
+    left: clamp(220px, 20vw, 292px);
+    right: clamp(220px, 20vw, 292px);
+    column-gap: 12px;
+  }
+  .is3d .stage > .dock > .me-bar {
+    position: fixed;
+    right: 10px;
+    bottom: 12px;
+    max-width: clamp(200px, 18vw, 270px);
+    flex-basis: auto;
+    border-radius: 16px;
+  }
+  .is3d .stage > .dock .btn {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 899px) {
+  .is3d {
+    --fan: 27dvh;
+  }
+  .is3d .topbar {
+    padding: 4px 8px;
+  }
+  /* Clear of the two-line top bar, the buttons and the line about me. */
+  .is3d .board {
+    inset: 108px 8px calc(var(--fan) + 108px);
+  }
+  .is3d .call-panel .picker .card.size-tiny {
+    --w: min(calc((100cqh - 110px) / 4 / 1.62), calc((100cqw - 48px) / var(--cols) - 4px));
+  }
+  /* No room at the top without hiding the faces: these go above my own line. */
+  .is3d .stage > .dock > .status,
+  .is3d .stage > .dock > .role {
+    position: static;
+    transform: none;
+    padding: 3px 12px;
+    font-size: 0.85rem;
+  }
+  .is3d .stage > .dock > .role {
+    font-size: 0.68rem;
+  }
+  .is3d .dock {
+    gap: 5px;
+  }
+  .is3d .chip,
+  .is3d .chip.adu {
+    padding: 1px 10px;
+    font-size: 0.78rem;
+  }
+  .is3d .chip .card {
+    --w: 22px;
+  }
+  .is3d .me-bar {
+    padding: 0 10px;
+    gap: 0 6px;
+    font-size: 0.76rem;
+  }
+  .is3d .name-tag {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 32vw;
+    padding: 3px 9px;
+    border-radius: 12px;
+    font-size: 0.78rem;
+    white-space: normal;
+  }
+}
