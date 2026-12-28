@@ -23,14 +23,32 @@ function rounded(w: number, h: number, r: number): THREE.Shape {
   return s;
 }
 
+/** A blurred rectangle, the shadow one card throws on the card behind it. */
+function softShadow(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 130;
+  c.height = 192;
+  const x = c.getContext('2d')!;
+  // Rings instead of a blur filter, which some phones do not know.
+  for (let i = 0; i < 26; i++) {
+    x.fillStyle = `rgba(255,255,255,${0.012 + i * 0.0045})`;
+    x.beginPath();
+    x.roundRect(i, i, 130 - 2 * i, 192 - 2 * i, 22);
+    x.fill();
+  }
+  return new THREE.CanvasTexture(c);
+}
+
 /** Shared geometry and pictures of the whole deck. */
 export class CardKit {
   private face: THREE.ShapeGeometry;
   private edge: THREE.ExtrudeGeometry;
   private halo: THREE.ShapeGeometry;
   private backTex = cardBackTexture();
-  readonly backMat = new THREE.MeshStandardMaterial({ map: this.backTex, roughness: 0.55 });
+  readonly backMat = new THREE.MeshStandardMaterial({ map: this.backTex, roughness: 0.6 });
   private edgeMat = new THREE.MeshStandardMaterial({ color: '#efe6d0', roughness: 0.8 });
+  private shade = new THREE.MeshBasicMaterial({ map: softShadow(), color: '#000000', transparent: true, opacity: 0.55, depthWrite: false });
+  private shadeShape = new THREE.PlaneGeometry(1.3, RATIO + 0.3);
   private faces = new Map<string, THREE.CanvasTexture>();
 
   constructor() {
@@ -41,7 +59,7 @@ export class CardKit {
     for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) + 0.5, pos.getY(i) / RATIO + 0.5);
     this.edge = new THREE.ExtrudeGeometry(shape, { depth: THICK, bevelEnabled: false, curveSegments: 5 });
     this.edge.translate(0, 0, -THICK / 2);
-    this.halo = new THREE.ShapeGeometry(rounded(1.09, RATIO + 0.09, 0.11), 5);
+    this.halo = new THREE.ShapeGeometry(rounded(1.045, RATIO + 0.045, 0.09), 5);
     // The whole deck at once, so no card lands on the table still blank.
     for (const suit of SUITS) for (const rank of RANKS) this.texture({ suit, rank });
   }
@@ -79,7 +97,7 @@ export class CardKit {
   /** A card; without `card` both sides show the back. */
   make(card: Card | null): CardObj {
     const group = new THREE.Group();
-    const front = card ? new THREE.MeshStandardMaterial({ map: this.texture(card), roughness: 0.5 }) : this.backMat;
+    const front = card ? new THREE.MeshStandardMaterial({ map: this.texture(card), roughness: 0.62 }) : this.backMat;
     const a = new THREE.Mesh(this.face, front);
     a.position.z = THICK / 2 + 0.002;
     const b = new THREE.Mesh(this.face, this.backMat);
@@ -88,18 +106,22 @@ export class CardKit {
     const e = new THREE.Mesh(this.edge, this.edgeMat);
     e.castShadow = true;
     a.receiveShadow = b.receiveShadow = true;
-    const haloMat = new THREE.MeshBasicMaterial({ color: '#ffc24a', toneMapped: false, transparent: true });
+    const haloMat = new THREE.MeshBasicMaterial({ color: '#d9a13a', toneMapped: false });
     const halo = new THREE.Mesh(this.halo, haloMat);
     halo.position.z = -THICK / 2 - 0.006;
     halo.visible = false;
-    group.add(a, b, e, halo);
-    return new CardObj(card, group, front, halo, haloMat);
+    const shade = new THREE.Mesh(this.shadeShape, this.shade);
+    shade.position.set(-0.03, -0.02, -THICK / 2 - 0.009);
+    shade.visible = false;
+    group.add(a, b, e, halo, shade);
+    return new CardObj(card, group, front, halo, haloMat, shade);
   }
 
   dispose(): void {
     for (const t of this.faces.values()) t.dispose();
     this.backTex.dispose();
-    for (const x of [this.face, this.edge, this.halo, this.backMat, this.edgeMat]) x.dispose();
+    this.shade.map?.dispose();
+    for (const x of [this.face, this.edge, this.halo, this.backMat, this.edgeMat, this.shade, this.shadeShape]) x.dispose();
   }
 }
 
@@ -136,6 +158,7 @@ export class CardObj {
     private front: THREE.MeshStandardMaterial,
     private halo: THREE.Mesh,
     private haloMat: THREE.MeshBasicMaterial,
+    private shade: THREE.Mesh,
   ) {
     this.id = card ? cardId(card) : '';
   }
@@ -157,7 +180,9 @@ export class CardObj {
     this.flight = { from, to, t: 0, dur, arc: opts.arc ?? 0, spin: opts.spin ?? 0, delay: opts.delay ?? 0, done: opts.done };
   }
 
-  tint(dim: boolean, halo: string | null): void {
+  /** `held`: in my hand, where each card throws a soft shadow on the next one. */
+  tint(dim: boolean, halo: string | null, held = false): void {
+    this.shade.visible = held;
     if (this.card) this.front.color.set(dim ? '#9c958b' : '#ffffff');
     this.halo.visible = halo !== null;
     if (halo) this.haloMat.color.set(halo);

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { cardId, currentWinner, type Card, type Play, type Suit } from '../../src';
+import { light } from './assets';
 import { CardKit, pose, RATIO, type CardObj, type Pose } from './cards';
 import { ownHand, Person } from './people';
-import { buildRoom, RX, RZ, TABLE_Y } from './room';
+import { Room, RX, RZ, TABLE_Y } from './room';
 
 export interface SceneState {
   handNumber: number;
@@ -37,7 +37,7 @@ export interface SceneEvents {
 const TW = 0.29; // width of a card on the table
 const TRICK_Z = -0.24;
 const FLAT = -Math.PI / 2;
-const GOLD = '#ffc24a';
+const GOLD = '#d9a13a';
 const DECK = new THREE.Vector3(0.6, TABLE_Y + 0.05, -0.08);
 
 interface Drag {
@@ -70,7 +70,7 @@ export class TableScene {
   private handRoot = new THREE.Group();
   private camera = new THREE.PerspectiveCamera(60, 1, 0.05, 30);
   private kit = new CardKit();
-  private room = buildRoom();
+  private room = new Room();
   private seats = new Map<number, Seat>();
   private hand: CardObj[] = [];
   private table = new Map<string, CardObj>();
@@ -80,8 +80,16 @@ export class TableScene {
   private deck = new THREE.Group();
   private emblem: THREE.Mesh;
   private emblems = new Map<Suit, THREE.Texture>();
-  private fist = ownHand(false);
-  private pinch = ownHand(true);
+  private fist = new THREE.Group();
+  private pinch = new THREE.Group();
+  /** The arm that carries a card reaches past my other cards, so it is drawn before them ... */
+  private reach = new THREE.Scene();
+  private arm = new THREE.Group();
+  /** An upright phone looks down more steeply, away from the lamp: its cards need some light of their own. */
+  private fill = new THREE.DirectionalLight('#ffe9cf', 0);
+  /** ... and only the fingers, above this plane, are drawn again on top of the card. */
+  private wrist = new THREE.Plane();
+  private gone = false;
   private state: SceneState | null = null;
   private scheduled = new Set<string>();
   private queued = new Map<number, number>();
@@ -109,7 +117,7 @@ export class TableScene {
   private observer: ResizeObserver;
   private stopDrag: () => void = () => {};
   private labels = new Map<number, HTMLElement>();
-  private env: THREE.WebGLRenderTarget;
+  private env: THREE.WebGLRenderTarget | null = null;
 
   constructor(
     private box: HTMLElement,
@@ -121,40 +129,38 @@ export class TableScene {
     r.shadowMap.enabled = true;
     r.shadowMap.autoUpdate = false; // the dearest part of a picture, see frame()
     r.shadowMap.type = THREE.PCFShadowMap;
-    r.toneMapping = THREE.NeutralToneMapping;
-    r.toneMappingExposure = 1.05;
+    r.toneMapping = THREE.AgXToneMapping; // the painted light of the room went through the same curve
     r.domElement.className = 'scene-canvas';
     box.appendChild(r.domElement);
 
-    const pmrem = new THREE.PMREMGenerator(r);
-    this.env = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    pmrem.dispose();
-    this.world.environment = this.near.environment = this.env.texture;
-    this.world.environmentIntensity = 0.32;
-    this.near.environmentIntensity = 0.4;
-    this.world.background = new THREE.Color('#1c110a');
+    this.world.background = new THREE.Color('#140c07');
 
-    // Lamp light over the table, warm bounce from the room, the last sun from the window.
-    const lamp = new THREE.SpotLight('#ffe6c0', 17, 9, 0.95, 0.7, 1.6);
-    lamp.position.set(0.25, 2.9, 0.75);
-    lamp.target.position.set(0, 0.8, -0.35);
-    lamp.castShadow = true;
+    // The one lamp over the table that throws shadows. Everything else that lights the room is in
+    // env.hdr; strength and colour are those of the lamp in art/room.py.
+    const lamp = (shadow: boolean) => {
+      const l = new THREE.SpotLight(new THREE.Color().setRGB(1, 0.8, 0.56), 22.9, 0, 1.25, 0.6, 2);
+      l.position.set(0.15, 2.3, 0.35);
+      l.target.position.set(0, 0.8, -0.25);
+      l.castShadow = shadow;
+      return l;
+    };
+    const main = lamp(true);
     const small = Math.min(innerWidth, innerHeight) < 600;
-    lamp.shadow.mapSize.setScalar(small ? 1024 : 2048);
-    lamp.shadow.camera.near = 0.6;
-    lamp.shadow.camera.far = 6;
-    lamp.shadow.bias = -0.0004;
-    lamp.shadow.normalBias = 0.012;
-    lamp.shadow.radius = 5;
-    const faces = new THREE.PointLight('#ffdcb4', 1.1, 5, 1.6);
-    faces.position.set(0, 1.75, 0.5);
-    const sun = new THREE.PointLight('#ff9a5c', 1.6, 3.5, 1.7);
-    sun.position.set(1, 1.6, -2.1);
-    this.world.add(this.room.group, lamp, lamp.target, faces, sun, new THREE.HemisphereLight('#ffe9cf', '#4a2f1c', 0.6), this.deck);
-    const key = new THREE.DirectionalLight('#fff1da', 1.7);
-    key.position.set(0.3, 1.2, 1);
-    this.near.add(this.handRoot, key, new THREE.HemisphereLight('#ffffff', '#b08a60', 1.15));
-    this.near.add(key.target);
+    main.shadow.mapSize.setScalar(small ? 1024 : 2048);
+    main.shadow.camera.near = 0.3;
+    main.shadow.camera.far = 4;
+    main.shadow.bias = -0.0004;
+    main.shadow.normalBias = 0.008;
+    main.shadow.radius = 5;
+    this.world.add(this.room.group, main, main.target, this.deck);
+    const mine = lamp(false);
+    this.fill.position.set(0.2, 1.6, 1.2);
+    this.near.add(this.handRoot, mine, mine.target, this.fill);
+    const armLamp = lamp(false);
+    this.reach.add(this.arm, armLamp, armLamp.target);
+    this.near.environmentIntensity = this.reach.environmentIntensity = 1.25; // my cards have the lamp behind them
+    r.localClippingEnabled = true;
+    void this.load();
 
     this.emblem = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.36, depthWrite: false }));
     this.emblem.rotation.x = FLAT;
@@ -174,14 +180,49 @@ export class TableScene {
     this.raf = requestAnimationFrame(this.frame);
   }
 
+  /** The room, the light and my hand arrive a moment later; the cards can be played before that. */
+  private async load(): Promise<void> {
+    try {
+      const jobs = [
+        light().then((hdr) => {
+          if (this.gone) return;
+          hdr.mapping = THREE.EquirectangularReflectionMapping;
+          const pmrem = new THREE.PMREMGenerator(this.renderer);
+          this.env = pmrem.fromEquirectangular(hdr);
+          pmrem.dispose();
+          this.world.environment = this.near.environment = this.reach.environment = this.env.texture;
+        }),
+        this.room.load(),
+        ownHand().then((h) => {
+          this.fist.add(h);
+          this.arm.add(h.clone());
+          const fingers = h.clone();
+          fingers.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh) return;
+            const mat = (m.material as THREE.Material).clone();
+            mat.clippingPlanes = [this.wrist];
+            m.material = mat;
+          });
+          this.pinch.add(fingers);
+        }),
+      ];
+      await Promise.all(jobs);
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
   dispose(): void {
+    this.gone = true;
+    this.room.dispose();
     cancelAnimationFrame(this.raf);
     this.stopDrag();
     this.observer.disconnect();
     window.removeEventListener('pointermove', this.hoverMove);
     this.renderer.domElement.remove();
     this.reset();
-    for (const scene of [this.world, this.near]) {
+    for (const scene of [this.world, this.reach, this.near]) {
       scene.traverse((o) => {
         const m = o as THREE.Mesh;
         m.geometry?.dispose();
@@ -193,7 +234,7 @@ export class TableScene {
     }
     this.emblems.forEach((t) => t.dispose());
     this.kit.dispose();
-    this.env.dispose();
+    this.env?.dispose();
     this.renderer.dispose();
   }
 
@@ -446,8 +487,7 @@ export class TableScene {
     });
     // The bottle and the bowl stand in the gaps between the people.
     const spots = [[-0.62, -0.46, 0.62, -0.44], [-0.09, -0.76, 0.17, -0.74], [-0.38, -0.74, 0.4, -0.72]][Math.min(list.length, 3) - 1] ?? [-0.62, -0.46, 0.62, -0.44];
-    this.room.group.getObjectByName('palinka')?.position.set(spots[0]!, TABLE_Y, spots[1]!);
-    this.room.group.getObjectByName('pogacsa')?.position.set(spots[2]!, TABLE_Y, spots[3]!);
+    this.room.place(spots[0]!, spots[1]!, spots[2]!, spots[3]!);
     this.piles.forEach((g) => g.removeFromParent());
     this.piles.clear();
     if (this.pileCount.length > 0) this.drawPiles();
@@ -528,16 +568,16 @@ export class TableScene {
       const rot = -t * 0.042;
       const drop = t * t * step * 0.045;
       const target = pose(
-        new THREE.Vector3(t * step - Math.sin(rot) * up, y - drop + up * this.hh * 1.6, -1 + i * 0.0035),
+        new THREE.Vector3(t * step - Math.sin(rot) * up, y - drop + up * this.hh * 1.6, -1 + i * 0.0055),
         new THREE.Euler(-0.06, 0, rot),
         cw,
       );
       c.target = target;
-      c.tint(s.canPlay && !can, can ? GOLD : null);
+      c.tint(s.canPlay && !can, can ? GOLD : null, true);
     });
     this.fist.visible = n > 0;
-    this.fist.position.set(0, Math.max(y - (cw * RATIO) / 2 + cw * 0.17, -this.hh + cw * 0.06), -1 + (n / 2) * 0.0035);
-    this.fist.scale.setScalar(cw * 0.62);
+    this.fist.position.set(-cw * 0.1, -this.hh + cw * 0.12, -1 + (n / 2) * 0.0055);
+    this.fist.scale.setScalar(cw / 0.095);
   }
 
   /** Pointer position on the plane one unit in front of the eye. */
@@ -720,6 +760,7 @@ export class TableScene {
     const portrait = cam.aspect < 0.9;
     // A narrow window looks from further back and higher, so everybody still fits.
     cam.fov = portrait ? 66 : 60;
+    this.fill.intensity = portrait ? 1.3 : 0;
     this.eye.set(0, portrait ? 2.05 : 1.85, portrait ? 1.6 : 1.3);
     this.aim.set(0, portrait ? 0.76 : 0.97, portrait ? -0.3 : -0.42);
     cam.updateProjectionMatrix();
@@ -792,8 +833,13 @@ export class TableScene {
       const g = this.drag.card.group;
       this.pinch.visible = true;
       this.pinch.quaternion.copy(g.quaternion);
-      this.pinch.scale.set(-g.scale.x * 0.5, g.scale.x * 0.5, g.scale.x * 0.5);
-      this.pinch.position.set(0.1, -RATIO / 2 + 0.1, 0.02).multiplyScalar(g.scale.x).applyQuaternion(g.quaternion).add(g.position);
+      this.pinch.scale.set(-1, 1, 1).multiplyScalar(g.scale.x / 0.095);
+      this.pinch.position.set(0.2, -RATIO / 2 + 0.22, 0).multiplyScalar(g.scale.x).applyQuaternion(g.quaternion).add(g.position);
+      this.arm.position.copy(this.pinch.position);
+      this.arm.quaternion.copy(this.pinch.quaternion);
+      this.arm.scale.copy(this.pinch.scale);
+      const up = this.at.set(0, 1, 0).applyQuaternion(g.quaternion);
+      this.wrist.setFromNormalAndCoplanarPoint(up, this.tmp.copy(g.position).addScaledVector(up, (-RATIO / 2 - 0.02) * g.scale.x));
     }
     for (const c of this.hand) if (c !== this.drag?.card || !this.drag.moved) c.step(dt);
     for (const c of this.table.values()) c.step(dt);
@@ -823,10 +869,15 @@ export class TableScene {
     r.clear();
     r.render(this.world, cam);
     r.clearDepth();
+    if (this.pinch.visible) {
+      r.render(this.reach, cam);
+      r.clearDepth();
+    }
     r.render(this.near, cam);
   };
 
   private at = new THREE.Vector3();
+  private tmp = new THREE.Vector3();
   private placeLabel(seat: number, p: Person): void {
     const el = this.labels.get(seat);
     if (!el) return;
